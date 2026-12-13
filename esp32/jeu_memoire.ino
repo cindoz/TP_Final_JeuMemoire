@@ -6,13 +6,15 @@
 #include <BLE2902.h>
 #include <atomic>
 
-// ---- Configuration LCD ----
 LiquidCrystal_I2C lcd(0x27, 16, 2);
 
 // ---- Broches du joystick ----
 const int VRX = 34;
 const int VRY = 35;
 const int SW = 32;
+const int CAPTEUR_TACTILE = 27;
+const int CAPTEUR_SONORE = 36;
+const int SEUIL_SON = 30;
 
 // ---- Configuration Bluetooth ----
 const char* NOM_ESP32 = "JeuMemoire";
@@ -29,6 +31,12 @@ std::atomic<bool> connecte(false);
 int score = 0;
 int vies = 3;
 int niveau = 1;
+bool dernierTactile = false;
+bool sonActif = false;
+unsigned long debutFenetre = 0;
+unsigned long dernierSon = 0;
+int minimumSon = 4095;
+int maximumSon = 0;
 
 String derniereAction = "CENTRE";
 
@@ -154,6 +162,7 @@ void initialiserBLE() {
 // ---- Envoi d'une action ----
 void envoyerAction(String action) {
 
+  Serial.println(action);
   if (connecte) {
     caracteristiqueAction->setValue(action.c_str());
     caracteristiqueAction->notify();
@@ -162,7 +171,11 @@ void envoyerAction(String action) {
 
 // ---- Initialisation ----
 void setup() {
+  Serial.begin(115200);
   pinMode(SW, INPUT_PULLUP);
+  pinMode(CAPTEUR_TACTILE, INPUT_PULLUP);
+  pinMode(CAPTEUR_SONORE, INPUT);
+  dernierTactile = digitalRead(CAPTEUR_TACTILE) == HIGH;
 
   Wire.begin(21, 22);
 
@@ -189,6 +202,32 @@ void loop() {
 
   derniereAction = action;
 
+  bool toucher = digitalRead(CAPTEUR_TACTILE) == HIGH;
+  if (toucher && !dernierTactile) {
+    envoyerAction("TOUCHER");
+  }
+  dernierTactile = toucher;
+
+  int valeurSon = analogRead(CAPTEUR_SONORE);
+  minimumSon = min(minimumSon, valeurSon);
+  maximumSon = max(maximumSon, valeurSon);
+  unsigned long maintenant = millis();
+  if (maintenant - debutFenetre >= 30) {
+    int amplitude = maximumSon - minimumSon;
+    minimumSon = 4095;
+    maximumSon = 0;
+    debutFenetre = maintenant;
+    if (amplitude > SEUIL_SON) {
+      if (!sonActif && maintenant - dernierSon >= 200) {
+        envoyerAction("SON");
+      }
+      sonActif = true;
+      dernierSon = maintenant;
+    } else if (maintenant - dernierSon >= 200) {
+      sonActif = false;
+    }
+  }
+
   EtatJeu etat;
 
   if (xQueueReceive(fileEtat, &etat, 0) == pdTRUE) {
@@ -199,5 +238,5 @@ void loop() {
     afficherEtatJeu();
   }
 
-  delay(50);
+  delay(1);
 }

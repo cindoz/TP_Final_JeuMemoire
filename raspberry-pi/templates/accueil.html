@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Jeu de mémoire</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+  <main>
+    <small>JEU MULTISENSORIEL</small>
+    <h1>Jeu de mémoire</h1>
+    <p>Observez, mémorisez et reproduisez les actions.</p>
+    <section class="menu">
+      <article class="panel"><h2>Mode facile</h2><p>Joystick, appui et toucher.</p><a class="button" href="/jeu?mode=facile">Jouer</a></article>
+      <article class="panel"><h2>Mode difficile</h2><p>Joystick, appui, toucher et sons.</p><a class="button" href="/jeu?mode=difficile">Jouer</a></article>
+    </section>
+  </main>
+</body>
+</html>

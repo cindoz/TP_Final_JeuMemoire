@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Mode multisensoriel</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body data-mode="{{ mode }}">
+  <main>
+    <a id="retour" href="/">← Accueil</a><span id="connexion">Connexion...</span>
+    <h1>Mode {{ mode }}</h1>
+    <section class="stats">
+      <div class="panel">Score<strong id="score">0</strong></div><div class="panel">Vies<strong id="vies">3</strong></div><div class="panel">Niveau<strong id="niveau">1</strong></div><div class="panel">Chances<strong id="chances">3</strong></div>
+    </section>
+    <section class="panel play">
+      <h2 id="message" aria-live="polite"></h2><p id="instruction"></p><div id="chrono"></div>
+      <div class="track"><div id="progression"></div></div><div id="sequence"></div>
+      <p>Dernière action : <strong id="derniere">Aucune</strong></p><p id="erreur" role="alert"></p>
+      <button id="demarrer">Commencer</button> <button id="quitter">Quitter</button>
+    </section>
+    <p>Gauche · Droite · Haut · Bas · Appui · Toucher{% if mode == "difficile" %} · Son{% endif %}</p>
+  </main>
+  <script src="{{ url_for('static', filename='js/script.js') }}"></script>
+</body>
+</html>
