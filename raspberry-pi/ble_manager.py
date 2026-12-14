@@ -37,7 +37,11 @@ async def communiquer_avec_esp32():
                                 await asyncio.wait_for(actions.get(), timeout=0.2)
                             ).decode().strip()
                             print("Action reçue :", action, flush=True)
-                            traiter_action(action)
+                            retour = traiter_action(action)
+                            if retour:
+                                await client.write_gatt_char(
+                                    UUID_ETAT, retour.encode(), response=True
+                                )
                         except asyncio.TimeoutError:
                             pass
                         except UnicodeError:

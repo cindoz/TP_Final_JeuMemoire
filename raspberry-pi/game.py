@@ -1,3 +1,4 @@
+
 import random
 import time
 from threading import Lock
@@ -24,7 +25,7 @@ def nouvelle_manche():
         sequence[random.randrange(longueur)] = "SON"
     reponses = []
     chances = 3
-    temps_memorisation = 3 + 2 * longueur
+    temps_memorisation = 2 * longueur
     phase = "MEMORISATION"
     message = "Mémorisez la séquence."
     derniere_action = "Aucune"
@@ -38,6 +39,16 @@ def demarrer_partie(mode_choisi="facile"):
             return False
         mode = mode_choisi
         score, vies, niveau = 0, 3, 1
+        nouvelle_manche()
+        return True
+
+
+def rejouer_partie():
+    global vies
+    with verrou:
+        if not connecte or phase != "TERMINE":
+            return False
+        vies = 3
         nouvelle_manche()
         return True
 
@@ -87,17 +98,18 @@ def traiter_action(action):
                     f"Mauvaise action ! Réessayez ce geste. "
                     f"Chances restantes : {chances}."
                 )
-                return
+                return "MAUVAIS"
             vies -= 1
             if vies == 0:
                 phase, message, fin_phase = "TERMINE", "Partie terminée !", 0
+                return "FIN_PARTIE"
             else:
                 phase, message, fin_phase = (
                     "RESULTAT",
                     "Une vie perdue. Nouvelle séquence...",
-                    time.monotonic() + 2,
+                    time.monotonic() + 0.8,
                 )
-            return
+            return "MAUVAIS"
         reponses.append(action)
         if len(reponses) == len(sequence):
             score += 10
@@ -105,10 +117,36 @@ def traiter_action(action):
             phase, message, fin_phase = (
                 "RESULTAT",
                 "Séquence réussie ! +10 points.",
-                time.monotonic() + 2,
+                time.monotonic() + 0.8,
             )
+            return "SEQUENCE_REUSSIE"
         else:
             message = "Bonne action ! Continuez."
+        return "BON"
+
+
+def simuler_niveau():
+    global score, niveau
+    with verrou:
+        if not connecte or phase not in ("MEMORISATION", "REPRODUCTION", "RESULTAT"):
+            return False
+        score += 10
+        niveau += 1
+        nouvelle_manche()
+        return True
+
+
+def simuler_niveau_precedent():
+    global score, niveau
+    with verrou:
+        if not connecte or phase not in ("MEMORISATION", "REPRODUCTION", "RESULTAT"):
+            return False
+        if niveau <= 1:
+            return False
+        score = max(0, score - 10)
+        niveau -= 1
+        nouvelle_manche()
+        return True
 
 
 def obtenir_etat():

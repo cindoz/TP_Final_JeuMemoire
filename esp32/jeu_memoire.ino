@@ -1,3 +1,4 @@
+
 #include <Wire.h>
 #include <LiquidCrystal_I2C.h>
 #include <BLEDevice.h>
@@ -13,8 +14,29 @@ const int VRX = 34;
 const int VRY = 35;
 const int SW = 32;
 const int CAPTEUR_TACTILE = 27;
-const int CAPTEUR_SONORE = 36;
-const int SEUIL_SON = 30;
+const int CAPTEUR_SONORE = 26;
+
+const int SEUIL_BAS = 400;
+const int SEUIL_HAUT = 3200;
+const int CENTRE_JOYSTICK = 1800;
+
+const unsigned long STABILISATION = 100;
+const unsigned long DELAI_TACTILE = 150;
+const unsigned long DELAI_SON = 300;
+
+// ---- Broches des actionneurs ----
+const int DEL_VERTE = 25;
+const int DEL_ROUGE = 33;
+const int BUZZER = 23;
+
+const int FREQUENCE_BON = 2500;
+const int FREQUENCE_MAUVAIS = 1800;
+const int FREQUENCE_SEQUENCE = 2200;
+const int FREQUENCE_FIN = 1500;
+
+const unsigned long DUREE_BIP = 120;
+const unsigned long DUREE_BIP_FINAL = 200;
+const unsigned long DUREE_DEL = 350;
 
 // ---- Configuration Bluetooth ----
 const char* NOM_ESP32 = "JeuMemoire";
@@ -31,14 +53,24 @@ std::atomic<bool> connecte(false);
 int score = 0;
 int vies = 3;
 int niveau = 1;
+
 bool dernierTactile = false;
-bool sonActif = false;
-unsigned long debutFenetre = 0;
+unsigned long dernierToucher = 0;
+
+volatile bool sonDetecte = false;
+portMUX_TYPE verrouSon = portMUX_INITIALIZER_UNLOCKED;
 unsigned long dernierSon = 0;
-int minimumSon = 4095;
-int maximumSon = 0;
 
 String derniereAction = "CENTRE";
+String actionCandidate = "CENTRE";
+unsigned long debutCandidate = 0;
+
+bool retourActif = false;
+bool buzzerActif = false;
+bool bipEffectue = false;
+unsigned long debutRetour = 0;
+unsigned long dernierBip = 0;
+unsigned long dureeBipActuel = 0;
 
 // File contenant le dernier etat recu
 struct EtatJeu {
@@ -48,6 +80,14 @@ struct EtatJeu {
 };
 
 QueueHandle_t fileEtat;
+QueueHandle_t fileRetour;
+
+// ---- Interruption du capteur sonore ----
+void IRAM_ATTR detecterSon() {
+  portENTER_CRITICAL_ISR(&verrouSon);
+  sonDetecte = true;
+  portEXIT_CRITICAL_ISR(&verrouSon);
+}
 
 // ---- Affichage LCD ----
 void afficherEtatJeu() {
@@ -73,23 +113,31 @@ String lireJoystick() {
     return "APPUI";
   }
 
-  if (x < 1000) {
-    return "GAUCHE";
+  // Ignorer les lectures simultanement tres basses
+  if (x < 100 && y < 100) {
+    return "ZONE";
   }
 
-  if (x > 3000) {
-    return "DROITE";
+  bool horizontal = x < SEUIL_BAS || x > SEUIL_HAUT;
+  bool vertical = y < SEUIL_BAS || y > SEUIL_HAUT;
+
+  if (horizontal && (!vertical ||
+      abs(x - CENTRE_JOYSTICK) >= abs(y - CENTRE_JOYSTICK))) {
+
+    return x < SEUIL_BAS ? "GAUCHE" : "DROITE";
   }
 
-  if (y < 1000) {
-    return "BAS";
+  if (vertical) {
+    return y < SEUIL_BAS ? "BAS" : "HAUT";
   }
 
-  if (y > 3000) {
-    return "HAUT";
+  if (x > 1200 && x < 2800 &&
+      y > 1200 && y < 2800) {
+
+    return "CENTRE";
   }
 
-  return "CENTRE";
+  return "ZONE";
 }
 
 // ---- Connexion Bluetooth ----
@@ -111,6 +159,26 @@ class EtatCallbacks : public BLECharacteristicCallbacks {
   void onWrite(BLECharacteristic* caracteristique) override {
 
     String message = caracteristique->getValue().c_str();
+
+    int retour = 0;
+
+    if (message == "BON") {
+      retour = 1;
+
+    } else if (message == "MAUVAIS") {
+      retour = 2;
+
+    } else if (message == "SEQUENCE_REUSSIE") {
+      retour = 3;
+
+    } else if (message == "FIN_PARTIE") {
+      retour = 4;
+    }
+
+    if (retour != 0) {
+      xQueueOverwrite(fileRetour, &retour);
+      return;
+    }
 
     EtatJeu etat;
 
@@ -163,19 +231,100 @@ void initialiserBLE() {
 void envoyerAction(String action) {
 
   Serial.println(action);
+
   if (connecte) {
     caracteristiqueAction->setValue(action.c_str());
     caracteristiqueAction->notify();
   }
 }
 
+// ---- Retroaction du joueur ----
+void gererRetour() {
+  int retour;
+  unsigned long maintenant = millis();
+
+  if (xQueueReceive(fileRetour, &retour, 0) == pdTRUE && connecte) {
+
+    int frequence = 0;
+    dureeBipActuel = DUREE_BIP;
+
+    digitalWrite(DEL_VERTE, retour == 1 || retour == 3 ? HIGH : LOW);
+    digitalWrite(DEL_ROUGE, retour == 2 || retour == 4 ? HIGH : LOW);
+
+    switch (retour) {
+
+      case 1:
+        frequence = FREQUENCE_BON;
+        break;
+
+      case 2:
+        frequence = FREQUENCE_MAUVAIS;
+        break;
+
+      case 3:
+        frequence = FREQUENCE_SEQUENCE;
+        dureeBipActuel = DUREE_BIP_FINAL;
+        break;
+
+      case 4:
+        frequence = FREQUENCE_FIN;
+        dureeBipActuel = DUREE_BIP_FINAL;
+        break;
+    }
+
+    noTone(BUZZER);
+    tone(BUZZER, frequence);
+
+    debutRetour = maintenant;
+    retourActif = true;
+    buzzerActif = true;
+    bipEffectue = true;
+  }
+
+  // Arret du buzzer
+  if (buzzerActif &&
+      (!connecte || maintenant - debutRetour >= dureeBipActuel)) {
+
+    noTone(BUZZER);
+    digitalWrite(BUZZER, LOW);
+
+    buzzerActif = false;
+    dernierBip = maintenant;
+  }
+
+  // Arret des DEL
+  if (retourActif &&
+      (!connecte || maintenant - debutRetour >= DUREE_DEL)) {
+
+    digitalWrite(DEL_VERTE, LOW);
+    digitalWrite(DEL_ROUGE, LOW);
+
+    retourActif = false;
+  }
+}
+
 // ---- Initialisation ----
 void setup() {
   Serial.begin(115200);
+
+  pinMode(VRX, INPUT);
+  pinMode(VRY, INPUT);
   pinMode(SW, INPUT_PULLUP);
-  pinMode(CAPTEUR_TACTILE, INPUT_PULLUP);
+  pinMode(CAPTEUR_TACTILE, INPUT);
   pinMode(CAPTEUR_SONORE, INPUT);
+
+  analogReadResolution(12);
+
+  pinMode(DEL_VERTE, OUTPUT);
+  pinMode(DEL_ROUGE, OUTPUT);
+  pinMode(BUZZER, OUTPUT);
+
+  digitalWrite(DEL_VERTE, LOW);
+  digitalWrite(DEL_ROUGE, LOW);
+  digitalWrite(BUZZER, LOW);
+
   dernierTactile = digitalRead(CAPTEUR_TACTILE) == HIGH;
+  dernierToucher = millis();
 
   Wire.begin(21, 22);
 
@@ -185,6 +334,13 @@ void setup() {
   afficherEtatJeu();
 
   fileEtat = xQueueCreate(1, sizeof(EtatJeu));
+  fileRetour = xQueueCreate(1, sizeof(int));
+
+  attachInterrupt(
+      digitalPinToInterrupt(CAPTEUR_SONORE),
+      detecterSon,
+      RISING
+  );
 
   initialiserBLE();
 }
@@ -192,42 +348,60 @@ void setup() {
 // ---- Boucle principale ----
 void loop() {
 
+  gererRetour();
+
   String action = lireJoystick();
-
-  if (action != "CENTRE" &&
-      derniereAction == "CENTRE") {
-
-    envoyerAction(action);
-  }
-
-  derniereAction = action;
-
-  bool toucher = digitalRead(CAPTEUR_TACTILE) == HIGH;
-  if (toucher && !dernierTactile) {
-    envoyerAction("TOUCHER");
-  }
-  dernierTactile = toucher;
-
-  int valeurSon = analogRead(CAPTEUR_SONORE);
-  minimumSon = min(minimumSon, valeurSon);
-  maximumSon = max(maximumSon, valeurSon);
   unsigned long maintenant = millis();
-  if (maintenant - debutFenetre >= 30) {
-    int amplitude = maximumSon - minimumSon;
-    minimumSon = 4095;
-    maximumSon = 0;
-    debutFenetre = maintenant;
-    if (amplitude > SEUIL_SON) {
-      if (!sonActif && maintenant - dernierSon >= 200) {
-        envoyerAction("SON");
-      }
-      sonActif = true;
-      dernierSon = maintenant;
-    } else if (maintenant - dernierSon >= 200) {
-      sonActif = false;
+
+  // ---- Lecture du joystick ----
+  if (action != actionCandidate) {
+    actionCandidate = action;
+    debutCandidate = maintenant;
+  }
+
+  if (maintenant - debutCandidate >= STABILISATION &&
+      action != "ZONE") {
+
+    if (action == "CENTRE") {
+      derniereAction = "CENTRE";
+
+    } else if (derniereAction == "CENTRE") {
+      envoyerAction(action);
+      derniereAction = action;
     }
   }
 
+  // ---- Lecture du capteur tactile avec anti-rebond ----
+  bool toucher = digitalRead(CAPTEUR_TACTILE) == HIGH;
+
+  if (toucher) {
+    dernierToucher = maintenant;
+
+    if (!dernierTactile) {
+      dernierTactile = true;
+      envoyerAction("TOUCHER");
+    }
+
+  } else if (maintenant - dernierToucher >= DELAI_TACTILE) {
+    dernierTactile = false;
+  }
+
+  // ---- Lecture du capteur sonore ----
+  portENTER_CRITICAL(&verrouSon);
+  bool detection = sonDetecte;
+  sonDetecte = false;
+  portEXIT_CRITICAL(&verrouSon);
+
+  if (!buzzerActif &&
+      (!bipEffectue || maintenant - dernierBip >= 250)) {
+
+    if (detection && maintenant - dernierSon >= DELAI_SON) {
+      envoyerAction("SON");
+      dernierSon = maintenant;
+    }
+  }
+
+  // ---- Actualisation de l'ecran LCD ----
   EtatJeu etat;
 
   if (xQueueReceive(fileEtat, &etat, 0) == pdTRUE) {

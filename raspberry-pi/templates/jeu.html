@@ -17,7 +17,11 @@
       <h2 id="message" aria-live="polite"></h2><p id="instruction"></p><div id="chrono"></div>
       <div class="track"><div id="progression"></div></div><div id="sequence"></div>
       <p>Dernière action : <strong id="derniere">Aucune</strong></p><p id="erreur" role="alert"></p>
-      <button id="demarrer">Commencer</button> <button id="quitter">Quitter</button>
+      <button id="demarrer">Commencer</button>
+      <button id="rejouer" style="display:none" disabled>Rejouer</button>
+      <button id="simuler-precedent" disabled>Démo : -1 niveau</button>
+      <button id="simuler" disabled>Démo : +1 niveau</button>
+      <button id="quitter">Quitter</button>
     </section>
     <p>Gauche · Droite · Haut · Bas · Appui · Toucher{% if mode == "difficile" %} · Son{% endif %}</p>
   </main>
